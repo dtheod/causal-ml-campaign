@@ -221,3 +221,22 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Project artefacts
+artifacts/*
+!artifacts/.gitkeep
+models/*
+!models/.gitkeep
+mlruns/
+.prefect/
+.coverage
+htmlcov/
+*.parquet
+.env.local
+
+# Local GCP / secrets
+sa-*.json
+*-key.json
+
+
+docs/

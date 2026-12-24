@@ -1,0 +1,16 @@
+project_id: null
+region: europe-west1
+bucket: null
+artifact_registry: discount-uplift
+datasets:
+  - raw
+  - features
+  - results
+  - serving_logs
+cloud_run:
+  api_service: uplift-offer-api
+  dashboard_service: uplift-dashboard
+  min_instances_interview: 1
+scheduler:
+  drift_job: uplift-drift-check
+  cron: "0 6 * * *"

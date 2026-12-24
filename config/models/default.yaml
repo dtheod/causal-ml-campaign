@@ -1,0 +1,31 @@
+# Ranking models score 30-day return. Decision models score 90-day revenue.
+ranking_learners:
+  - s_learner
+  - t_learner
+  - x_learner
+  - r_learner
+  - uplift_random_forest
+
+decision_learners:
+  - s_learner
+  - t_learner
+  - x_learner
+  - r_learner
+
+uplift_rf_criteria:
+  - KL
+  - Chi
+
+base_learner: lightgbm
+ranking_outcome: outcome_returned_30d
+decision_outcome: outcome_revenue_90d_eur
+selection_metric: policy_value
+n_bootstrap: 200
+lightgbm:
+  n_estimators: 200
+  learning_rate: 0.05
+  num_leaves: 31
+  min_child_samples: 50
+  subsample: 0.8
+  colsample_bytree: 0.8
+  random_state: 42

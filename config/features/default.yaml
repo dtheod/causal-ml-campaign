@@ -1,0 +1,43 @@
+numeric:
+  - campaign_month
+  - is_holiday_period
+  - local_price_index
+  - age
+  - typical_group_size
+  - budget_preference
+  - n_past_purchases
+  - ever_used_discount
+  - last_discount_pct
+  - last_price_paid_eur
+  - lifetime_revenue_eur
+  - days_since_lapse
+  - tenure_days
+  - games_hosted_total
+  - games_hosted_last_90d
+  - avg_game_rating
+  - last_game_rating
+  - days_since_last_game
+  - last_nps_score
+  - app_opens_30d
+  - packs_browsed_30d
+  - paywall_views_30d
+  - push_opt_in
+  - email_opt_in
+  - email_open_rate_90d
+
+categorical:
+  - country
+  - app_language
+  - platform
+  - gender
+  - acquisition_channel
+  - last_bucket
+  - lapse_type
+  - lapse_reason
+
+missing_flags:
+  - avg_game_rating
+  - last_game_rating
+  - days_since_last_game
+  - last_nps_score
+  - email_open_rate_90d
