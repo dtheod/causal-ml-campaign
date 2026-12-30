@@ -64,6 +64,8 @@ def evaluate_flow() -> dict[str, object]:
     result = evaluate_candidates()
     return {
         "champion": result["champion"],
+        "champion_kind": result["champion_kind"],
+        "champion_policy": result["champion_policy"],
         "ranking_champion": result["ranking_champion"],
         "policy_summary": result["policy_summary"].to_dict(orient="records"),
         "test_policy": result["test_policy"].to_dict(orient="records"),

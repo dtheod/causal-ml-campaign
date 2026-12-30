@@ -97,7 +97,10 @@ def score_policies(
     seed: int | None = None,
 ) -> pd.DataFrame:
     """IPW value of baseline and model policies, with bootstrap intervals."""
-    policies = policies or list(cfg.policy.baselines)
+    if policies is None:
+        # Baselines name every arm; skip arms left out of `data.treatment_arms`.
+        known = {cfg.data.control_arm, *cfg.data.treatment_arms, "random", "model"}
+        policies = [name for name in cfg.policy.baselines if name in known]
     n_bootstrap = int(cfg.policy.bootstrap_samples if n_bootstrap is None else n_bootstrap)
     seed = int(cfg.policy.bootstrap_seed if seed is None else seed)
     rng = np.random.default_rng(seed)
@@ -163,6 +166,7 @@ def run_policy(cfg: DictConfig | None = None) -> pd.DataFrame:
 
         champion_bundle = joblib.load(champion_path)
         champion_name = champion_bundle["name"]
+        champion_policy = champion_bundle.get("policy", "model")
         model = champion_bundle["model"]
         pipeline = champion_bundle["pipeline"]
     else:
@@ -170,6 +174,7 @@ def run_policy(cfg: DictConfig | None = None) -> pd.DataFrame:
             raise FileNotFoundError("No champion found. Run make evaluate first.")
         model = artifact["decision_models"][champion_name]
         pipeline = artifact["pipeline"]
+        champion_policy = "model"
 
     splits = modelling_splits(load_raw_csv(cfg=cfg), cfg)
     test = splits["test"]
@@ -180,6 +185,7 @@ def run_policy(cfg: DictConfig | None = None) -> pd.DataFrame:
         artifact["control_arm"],
     )
     table = score_policies(test, cfg, uplift_revenue=uplift)
+    table["champion"] = table["policy"] == champion_policy
     artifacts_dir = project_path(cfg.artifacts_dir)
     artifacts_dir.mkdir(parents=True, exist_ok=True)
     table.to_csv(artifacts_dir / "policy_test.csv", index=False)

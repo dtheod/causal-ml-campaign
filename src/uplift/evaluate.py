@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import joblib
+import numpy as np
 import pandas as pd
 from causalml.metrics import auuc_score, get_cumgain, qini_score
 from loguru import logger
@@ -12,7 +14,7 @@ from omegaconf import DictConfig
 
 from uplift.config import load_config, project_path
 from uplift.data import load_raw_csv
-from uplift.policy import score_policies
+from uplift.policy import ipw_policy_value, recommend_arms, score_policies
 from uplift.train import load_candidates, modelling_splits, predict_uplift
 
 
@@ -147,6 +149,85 @@ def _summarise_metrics(metrics: pd.DataFrame) -> pd.DataFrame:
     )
 
 
+def gain_over_blanket(
+    frame: pd.DataFrame,
+    cfg: DictConfig,
+    uplift: pd.DataFrame,
+    blanket_arm: str,
+    n_bootstrap: int,
+) -> dict[str, float]:
+    """Paired bootstrap of model policy value minus a blanket arm's value."""
+    assigned = frame[cfg.data.treatment_col].astype(str).to_numpy()
+    propensity = frame[cfg.data.propensity_col].astype(float).to_numpy()
+    revenue = frame[cfg.policy.decision_outcome].astype(float).to_numpy()
+    model_recs = recommend_arms(
+        uplift,
+        sending_cost_eur=float(cfg.policy.sending_cost_eur),
+        revenue_floor_eur=float(cfg.policy.revenue_floor_eur),
+        control_arm=cfg.data.control_arm,
+    ).to_numpy()
+    blanket_recs = np.repeat(blanket_arm, len(frame))
+
+    def gain(idx: np.ndarray) -> float:
+        args = (revenue[idx], assigned[idx], propensity[idx])
+        return ipw_policy_value(*args, model_recs[idx]) - ipw_policy_value(*args, blanket_recs[idx])
+
+    rng = np.random.default_rng(int(cfg.policy.bootstrap_seed))
+    boot = [gain(rng.integers(0, len(frame), len(frame))) for _ in range(n_bootstrap)]
+    return {
+        "gain": gain(np.arange(len(frame))),
+        "gain_ci_low": float(np.quantile(boot, 0.025)) if boot else np.nan,
+        "gain_ci_high": float(np.quantile(boot, 0.975)) if boot else np.nan,
+    }
+
+
+def select_champion(
+    valid: pd.DataFrame,
+    cfg: DictConfig,
+    decision_uplift: dict[str, pd.DataFrame],
+    n_bootstrap: int,
+) -> tuple[pd.DataFrame, pd.Series, dict[str, Any]]:
+    """Rank every model policy and every blanket arm by validation policy value.
+
+    The best model only becomes champion if it beats the best blanket arm (one
+    offer, or no offer, for everyone). With `policy.require_significant_gain`, the
+    lower end of the paired bootstrap interval of that gain must be above zero;
+    otherwise the simpler blanket arm wins.
+    """
+    rows = []
+    for name, uplift in decision_uplift.items():
+        table = score_policies(
+            valid, cfg, uplift_revenue=uplift, policies=["model"], n_bootstrap=n_bootstrap
+        )
+        rows.append(table.iloc[0].to_dict() | {"model": name, "kind": "model"})
+    blanket_arms = [cfg.data.control_arm, *list(cfg.data.treatment_arms)]
+    blanket = score_policies(valid, cfg, policies=blanket_arms, n_bootstrap=n_bootstrap)
+    for row in blanket.to_dict(orient="records"):
+        rows.append(row | {"model": row["policy"], "kind": "blanket"})
+    candidates = pd.DataFrame(rows).sort_values(
+        "revenue_90d_per_customer", ascending=False, ignore_index=True
+    )
+    best_model = candidates.loc[candidates["kind"] == "model"].iloc[0]
+    best_blanket = candidates.loc[candidates["kind"] == "blanket"].iloc[0]
+    gate: dict[str, Any] = {
+        "best_model": str(best_model["model"]),
+        "best_blanket": str(best_blanket["policy"]),
+        **gain_over_blanket(
+            valid,
+            cfg,
+            decision_uplift[str(best_model["model"])],
+            str(best_blanket["policy"]),
+            n_bootstrap=n_bootstrap,
+        ),
+    }
+    if bool(cfg.policy.get("require_significant_gain", True)):
+        gate["model_wins"] = bool(gate["gain_ci_low"] > 0)
+    else:
+        gate["model_wins"] = bool(gate["gain"] > 0)
+    winner = best_model if gate["model_wins"] else best_blanket
+    return candidates, winner, gate
+
+
 def evaluate_candidates(cfg: DictConfig | None = None) -> dict[str, Any]:
     """Score candidates on validation, pick a champion by policy value, then test once."""
     cfg = cfg or load_config()
@@ -183,23 +264,15 @@ def evaluate_candidates(cfg: DictConfig | None = None) -> dict[str, Any]:
     metrics = pd.concat(ranking_metrics + decision_metrics, ignore_index=True)
     summary = _summarise_metrics(metrics)
 
-    policy_rows = []
-    for name, uplift in decision_uplift.items():
-        table = score_policies(
-            valid,
-            cfg,
-            uplift_revenue=uplift,
-            policies=["model"],
-            n_bootstrap=int(cfg.models.n_bootstrap),
-        )
-        row = table.iloc[0].to_dict()
-        row["model"] = name
-        policy_rows.append(row)
-    policy_summary = pd.DataFrame(policy_rows).sort_values(
-        "revenue_90d_per_customer", ascending=False
+    policy_summary, winner, gate = select_champion(
+        valid, cfg, decision_uplift, n_bootstrap=int(cfg.models.n_bootstrap)
     )
-    champion_name = str(policy_summary.iloc[0]["model"])
+    # The best model is kept even when a blanket arm wins, so the test table can
+    # still compare the model policy with the champion.
+    champion_name = str(policy_summary.loc[policy_summary["kind"] == "model", "model"].iloc[0])
     champion = artifact["decision_models"][champion_name]
+    champion_kind = str(winner["kind"])
+    champion_policy = "model" if champion_kind == "model" else str(winner["policy"])
 
     test = splits["test"]
     test_features = pipeline.transform(test)
@@ -231,12 +304,14 @@ def evaluate_candidates(cfg: DictConfig | None = None) -> dict[str, Any]:
         family="ranking",
     )
     test_policy = score_policies(test, cfg, uplift_revenue=test_uplift)
+    test_policy["champion"] = test_policy["policy"] == champion_policy
 
     artifacts_dir = project_path(cfg.artifacts_dir)
     artifacts_dir.mkdir(parents=True, exist_ok=True)
     metrics.to_csv(artifacts_dir / "validation_metrics.csv", index=False)
     summary.to_csv(artifacts_dir / "validation_summary.csv", index=False)
     policy_summary.to_csv(artifacts_dir / "validation_policy_value.csv", index=False)
+    (artifacts_dir / "champion_selection.json").write_text(json.dumps(gate, indent=2))
     pd.concat(ranking_metrics, ignore_index=True).to_csv(
         artifacts_dir / "validation_ranking_metrics.csv", index=False
     )
@@ -251,6 +326,8 @@ def evaluate_candidates(cfg: DictConfig | None = None) -> dict[str, Any]:
     joblib.dump(
         {
             "name": champion_name,
+            "kind": champion_kind,
+            "policy": champion_policy,
             "model": champion,
             "pipeline": pipeline,
             "arms": arms,
@@ -264,12 +341,21 @@ def evaluate_candidates(cfg: DictConfig | None = None) -> dict[str, Any]:
     )
     artifact["champion"] = champion_name
     joblib.dump(artifact, project_path(cfg.models_dir) / "candidates.joblib")
-    logger.info("champion={} path={}", champion_name, champion_path)
+    logger.info(
+        "champion policy={} ({}) best model={} path={}",
+        champion_policy,
+        champion_kind,
+        champion_name,
+        champion_path,
+    )
     return {
         "metrics": metrics,
         "summary": summary,
         "policy_summary": policy_summary,
         "champion": champion_name,
+        "champion_kind": champion_kind,
+        "champion_policy": champion_policy,
+        "champion_gate": gate,
         "ranking_champion": ranking_champion,
         "test_metrics": test_metrics,
         "test_policy": test_policy,
@@ -284,7 +370,12 @@ def main(overrides: list[str] | None = None) -> None:
     setup_logging()
     result = evaluate_candidates(load_config(overrides))
     print(result["policy_summary"].round(4).to_string(index=False))
-    print("champion", result["champion"])
+    print("champion", result["champion_policy"], f"({result['champion_kind']})")
+    gate = result["champion_gate"]
+    print(
+        f"best model {gate['best_model']} vs blanket {gate['best_blanket']}: "
+        f"gain {gate['gain']:.3f} (95% CI {gate['gain_ci_low']:.3f} to {gate['gain_ci_high']:.3f})"
+    )
     print(result["test_policy"].round(4).to_string(index=False))
 
 

@@ -9,7 +9,11 @@ Assumptions (not live Pareanight facts):
 - A bucket is a purchasable game or question pack. The assumed pack price is 4.99 EUR.
 - A 3-pack bundle costs 11.99 EUR.
 - Arms: no_offer, reminder_only, discount_20, discount_40, free_bucket, bundle_3.
-- Treatment effects are heterogeneous by design.
+- Treatment effects are heterogeneous by design. Each lapse reason has its own best
+  offer on 90-day revenue: payment_failed -> reminder_only, too_expensive ->
+  discount_40, not_enough_packs -> bundle_3, friends_lost_interest -> free_bucket.
+- A host who returns under the bundle offer buys the bundle only if they want more
+  packs; otherwise they buy one pack at full price.
 
 Usage: python generate_pareanight_host_data.py [--n 60000] [--seed 42] [--out file.csv]
 """
@@ -218,10 +222,12 @@ def generate(n: int = 60_000, seed: int = 42) -> pd.DataFrame:
         20: 0.55 * tau_reminder + reach * sure_thing * (0.12 + 0.80 * price_sens),
         40: 0.55 * tau_reminder + reach * sure_thing * (0.18 + 1.15 * price_sens),
     }
-    tau_free = 0.35 * tau_reminder + reach * sure_thing * (0.35 + 1.35 * price_sens)
-    tau_bundle = 0.40 * tau_reminder + reach * sure_thing * (
-        0.10 + 0.95 * pack_need + 0.25 * price_sens
+    # A free pack is new content: it brings back groups whose friends lost interest.
+    tau_free = 0.35 * tau_reminder + reach * sure_thing * (
+        0.35 + 1.35 * price_sens + 1.10 * lost_interest
     )
+    # The bundle appeals to hosts who run out of packs, not to everyone.
+    tau_bundle = 0.35 * tau_reminder + reach * sure_thing * (0.05 + 1.05 * pack_need)
     true_logit = {
         "no_offer": 0.0,
         "reminder_only": tau_reminder,
@@ -253,12 +259,18 @@ def generate(n: int = 60_000, seed: int = 42) -> pd.DataFrame:
         np.nan,
     )
 
+    # Under the bundle offer, a returning host buys the bundle only if they want
+    # more packs; otherwise they buy one pack at full price.
+    wants_bundle = rng.random(n) < sigmoid(
+        -1.8 + 3.4 * (reason == "not_enough_packs") + 0.6 * (group >= 8) - 0.8 * price_sens
+    )
+    bought_bundle = returned & (arm == "bundle_3") & wants_bundle
     first_price = np.select(
         [
             arm == "discount_20",
             arm == "discount_40",
             arm == "free_bucket",
-            arm == "bundle_3",
+            bought_bundle,
         ],
         [
             round(PACK_PRICE * 0.8, 2),
@@ -268,7 +280,7 @@ def generate(n: int = 60_000, seed: int = 42) -> pd.DataFrame:
         ],
         default=PACK_PRICE,
     )
-    list_price = np.where(arm == "bundle_3", 3 * PACK_PRICE, PACK_PRICE)
+    list_price = np.where(bought_bundle, 3 * PACK_PRICE, PACK_PRICE)
     df["outcome_bucket_purchased"] = np.where(returned, df["last_bucket"], None)
     df["outcome_list_price_eur"] = np.where(returned, list_price, np.nan)
     df["outcome_first_payment_eur"] = np.where(returned, first_price, 0.0)
@@ -280,12 +292,17 @@ def generate(n: int = 60_000, seed: int = 42) -> pd.DataFrame:
     )
 
     extra_buy_p = sigmoid(
-        -0.4 + 0.40 * z + 0.35 * hosted + 0.25 * (arm == "free_bucket") + 0.15 * (group >= 7)
+        -0.4
+        + 0.40 * z
+        + 0.35 * hosted
+        + 0.25 * (arm == "free_bucket")
+        + 0.90 * ((arm == "free_bucket") & lost_interest)
+        + 0.15 * (group >= 7)
     )
     extra_packs = returned * rng.binomial(2, np.clip(extra_buy_p, 0.05, 0.85))
-    extra_packs = np.where(arm == "bundle_3", np.maximum(extra_packs - 1, 0), extra_packs)
+    extra_packs = np.where(bought_bundle, np.maximum(extra_packs - 1, 0), extra_packs)
     df["outcome_buckets_purchased_90d"] = (
-        returned.astype(int) * np.where(arm == "bundle_3", 3, 1) + extra_packs
+        returned.astype(int) * np.where(bought_bundle, 3, 1) + extra_packs
     )
 
     refunded = returned & (rng.random(n) < 0.015 + 0.02 * lost_interest)

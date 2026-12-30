@@ -86,10 +86,11 @@ def planted_segment_recovery(segment_ate: pd.DataFrame, cfg: DictConfig) -> pd.D
     rows = []
     checks = [
         ("lapse_reason", "payment_failed", ranking, "reminder_only"),
-        ("lapse_reason", "payment_failed", decision, "bundle_3"),
+        ("lapse_reason", "payment_failed", decision, "reminder_only"),
         ("lapse_reason", "too_expensive", ranking, "free_bucket"),
         ("lapse_reason", "too_expensive", decision, "discount_40"),
         ("lapse_reason", "not_enough_packs", decision, "bundle_3"),
+        ("lapse_reason", "friends_lost_interest", decision, "free_bucket"),
         ("lapse_type", "involuntary", ranking, "reminder_only"),
     ]
     for segment_col, segment_value, outcome, expected_arm in checks:

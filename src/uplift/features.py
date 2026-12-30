@@ -120,9 +120,19 @@ def build_feature_matrix(df: pd.DataFrame, cfg: DictConfig | None = None) -> pd.
 
 
 def prepare_model_frame(df: pd.DataFrame, cfg: DictConfig) -> pd.DataFrame:
-    """Attach the campaign-month split and keep modelling columns."""
+    """Attach the campaign-month split and keep the rows of the configured arms.
+
+    Leaving an arm out of `data.treatment_arms` drops its rows. Arms were assigned at
+    random with fixed shares, so the remaining rows are still a randomised experiment;
+    their propensities are rescaled to sum to one over the arms that remain.
+    """
     assert_feature_list_is_clean(df, cfg)
-    out = df.copy()
+    arms = [cfg.data.control_arm, *list(cfg.data.treatment_arms)]
+    out = df.loc[df[cfg.data.treatment_col].isin(arms)].copy()
+    if len(out) < len(df):
+        shares = cfg.data.expected_arm_shares
+        kept_share = float(sum(shares[arm] for arm in arms))
+        out[cfg.data.propensity_col] = out[cfg.data.propensity_col].astype(float) / kept_share
     out["split"] = assign_split(out, cfg)
     return out
 
