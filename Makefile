@@ -1,4 +1,4 @@
-.PHONY: help install lint test data features ate train evaluate policy results register monitor all api dashboard prefect-ui gcp-setup clean
+.PHONY: help install lint test data features ate refute train evaluate policy results register monitor all api dashboard prefect-ui gcp-setup clean
 
 UV ?= uv
 PYTHON ?= $(UV) run python
@@ -9,7 +9,7 @@ export PREFECT_HOME
 export PREFECT_SERVER_ALLOW_EPHEMERAL_MODE := true
 
 help:
-	@echo "Targets: install lint test data features ate train evaluate policy results register monitor all api dashboard prefect-ui gcp-setup clean"
+	@echo "Targets: install lint test data features ate refute train evaluate policy results register monitor all api dashboard prefect-ui gcp-setup clean"
 
 install:
 	$(UV) sync --all-extras
@@ -38,6 +38,9 @@ features:
 
 ate:
 	$(PYTHON) -m uplift.ate
+
+refute:
+	$(PYTHON) -m uplift.refute
 
 train:
 	$(PYTHON) -m uplift.train

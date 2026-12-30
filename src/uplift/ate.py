@@ -126,7 +126,12 @@ def run_ate(cfg: DictConfig | None = None) -> dict[str, pd.DataFrame]:
     ate.to_csv(artifacts_dir / "ate.csv", index=False)
     segment_ate.to_csv(artifacts_dir / "ate_by_segment.csv", index=False)
     recovery.to_csv(artifacts_dir / "segment_recovery.csv", index=False)
-    return {"ate": ate, "segment_ate": segment_ate, "recovery": recovery}
+    tables = {"ate": ate, "segment_ate": segment_ate, "recovery": recovery}
+    from uplift.refute import refute_requested, run_refutation
+
+    if refute_requested(cfg):
+        tables["refutation"] = run_refutation(cfg=cfg, df=df)["refutation"]
+    return tables
 
 
 def main(overrides: list[str] | None = None) -> None:
@@ -136,6 +141,10 @@ def main(overrides: list[str] | None = None) -> None:
     tables = run_ate(load_config(overrides))
     print(tables["ate"].round(4).to_string(index=False))
     print(tables["recovery"].to_string(index=False))
+    if "refutation" in tables:
+        from uplift.refute import format_refutation_report
+
+        print(format_refutation_report(tables["ate"], tables["refutation"]))
 
 
 if __name__ == "__main__":
