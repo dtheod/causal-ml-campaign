@@ -1,78 +1,78 @@
-.PHONY: help install lint test data features ate train evaluate policy results register monitor all api dashboard prefect-ui gcp-setup clean
+# Pareanight uplift pipeline:
+#   raw CSV -> checks and features -> ATE -> train -> score val -> holdout -> results/
+# Run `make help` for the targets. A step only re-runs when one of its inputs changed.
 
-UV ?= uv
-PYTHON ?= $(UV) run python
-PYTEST ?= $(UV) run pytest
-RUFF ?= $(UV) run ruff
-PREFECT_HOME ?= $(CURDIR)/.prefect
-export PREFECT_HOME
-export PREFECT_SERVER_ALLOW_EPHEMERAL_MODE := true
+PY := uv run python
+RAW := data/raw/pareanight_lapsed_host_winback.csv
+FEATURES := outputs/features/train.parquet
+ATE := outputs/ate/ate.parquet
+PREDICTIONS := outputs/predictions/val/decision_x_learner.parquet
+VAL_SCORES := outputs/scores/val/policy_value.parquet
+HOLDOUT_SCORES := outputs/scores/holdout/policy.parquet
+TRACKED := outputs/mlflow_run_id.txt
+RESULTS := results/metrics.json
+LINT_PATHS := src scripts tests api dashboard
 
-help:
-	@echo "Targets: install lint test data features ate train evaluate policy results register monitor all api dashboard prefect-ui gcp-setup clean"
+.DEFAULT_GOAL := help
+.PHONY: help install data features ate train score holdout track results all mlflow test lint clean
 
-install:
-	$(UV) sync --all-extras
+help: ## Show the targets
+	@grep -E '^[a-z]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-9s %s\n", $$1, $$2}'
 
-lint:
-	$(RUFF) check src api dashboard tests scripts
-	$(RUFF) format --check src api dashboard tests scripts
+install: ## Install dependencies, including dev tools
+	uv sync --extra dev
 
-format:
-	$(RUFF) check --fix src api dashboard tests scripts
-	$(RUFF) format src api dashboard tests scripts
+data: $(RAW) ## Generate the synthetic campaign CSV if it is missing
 
-test:
-	$(PYTEST) -q
+features: $(FEATURES) ## Check the CSV and write train/val/holdout feature files
 
-define prefect_hint
-	@echo "Prefect recorded this run. Start the UI with: make prefect-ui"
-	@echo "Then open http://127.0.0.1:4200"
-endef
+ate: $(ATE) ## Write average-effect tables
 
-data:
-	$(PYTHON) -m uplift.data
+train: $(PREDICTIONS) ## Train uplift models and write predictions
 
-features:
-	$(PYTHON) -m uplift.features
+score: $(VAL_SCORES) ## Score validation predictions and freeze the champion
 
-ate:
-	$(PYTHON) -m uplift.ate
+holdout: $(HOLDOUT_SCORES) ## Score the frozen champion on the holdout months
 
-train:
-	$(PYTHON) -m uplift.train
+track: $(TRACKED) ## Log validation metrics, params, and models to MLflow
 
-evaluate:
-	$(PYTHON) -m uplift.evaluate
+results: $(RESULTS) ## Write results/: metrics and chart of the current champion
 
-policy:
-	$(PYTHON) -m uplift.policy
+all: features ate train score holdout track results ## Run everything
 
-results: evaluate policy
+mlflow: ## Open the MLflow UI at http://127.0.0.1:5000
+	uv run mlflow ui --backend-store-uri sqlite:///mlflow.db --port 5000
 
-register:
-	$(PYTHON) -m uplift.flows register
-	$(prefect_hint)
+test: ## Run the tests
+	uv run --extra dev pytest -q
 
-monitor:
-	$(PYTHON) -m uplift.flows monitor
-	$(prefect_hint)
+lint: ## Ruff lint and format check
+	uvx ruff check $(LINT_PATHS)
+	uvx ruff format --check $(LINT_PATHS)
 
-all: data features ate train evaluate policy
+clean: ## Delete generated pipeline outputs
+	rm -rf outputs
 
-api:
-	$(UV) run uvicorn api.main:app --reload --host 0.0.0.0 --port 8080
+$(RAW):
+	$(PY) scripts/generate_pareanight_host_data.py
 
-dashboard:
-	$(UV) run streamlit run dashboard/app.py --server.port 8501
+$(FEATURES): $(RAW) src/data.py src/features.py
+	$(PY) -m src.data
 
-prefect-ui:
-	@echo "Prefect UI: http://127.0.0.1:4200"
-	$(UV) run prefect server start
+$(ATE): $(RAW) src/ate.py src/data.py
+	$(PY) -m src.ate
 
-gcp-setup:
-	bash infra/gcp_setup.sh
+$(PREDICTIONS): $(FEATURES) src/train_model.py src/features.py
+	$(PY) -m src.train_model
 
-clean:
-	rm -rf .pytest_cache .ruff_cache .mypy_cache htmlcov
-	find . -type d -name __pycache__ -exec rm -rf {} +
+$(VAL_SCORES): $(PREDICTIONS) src/score.py src/policy.py
+	$(PY) -m src.score val
+
+$(HOLDOUT_SCORES): $(VAL_SCORES) src/score.py
+	$(PY) -m src.score holdout
+
+$(TRACKED): $(VAL_SCORES) src/track.py
+	$(PY) -m src.track
+
+$(RESULTS): $(HOLDOUT_SCORES) $(TRACKED) src/results.py
+	$(PY) -m src.results

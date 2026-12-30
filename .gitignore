@@ -240,3 +240,8 @@ sa-*.json
 
 
 docs/
+
+# Pipeline outputs and tracking
+outputs/
+mlflow.db
+data/raw/*.csv

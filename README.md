@@ -1,69 +1,88 @@
 # Pareanight offer uplift engine
 
-CausalML uplift models on a **synthetic** Pareanight winback experiment (60,000 rows). The decision is which offer to send a lapsed host, including no offer, to maximise incremental 90-day revenue.
+CausalML uplift models on a **synthetic** Pareanight winback experiment (60,000 rows). The question: for each lapsed host, which offer maximises incremental 90-day revenue?
 
-> Not production data. Pack prices and effects are planted assumptions. See `scripts/generate_pareanight_host_data.py`.
+Offers: `no_offer`, `reminder_only`, `discount_20`, `discount_40`, `free_bucket`, `bundle_3`.
+
+> Not production data. Pack price 4.99 EUR and bundle price 11.99 EUR are assumptions. See `scripts/generate_pareanight_host_data.py`.
 
 ## Decision
 
-- Ranking diagnostic: 30-day return AUUC / Qini
-- Champion metric: IPW policy value of 90-day revenue on the validation months
-- Every model policy competes with every blanket offer, including no offer. The best model
-  is champion only if a paired bootstrap puts its gain over the best blanket offer above
-  zero (`policy.require_significant_gain`); otherwise that blanket offer is champion
-- Test months are scored once, after the champion is frozen
+- Rank models on 30-day return AUUC / Qini. These scores do not pick the champion.
+- Pick the champion by IPW policy value of 90-day revenue on validation.
+- A model wins only if a paired bootstrap puts its gain over the best blanket offer above zero.
+- Score holdout once, after the champion is frozen.
 
-## Planted segments
+Current champion: X-learner. Holdout revenue: 2.011 EUR per lapsed host, against 1.662 EUR for a blanket 40% discount. Details: `results/` and `RESULTS.md`.
 
-The generator gives each lapse reason its own best offer on 90-day revenue:
+## Tree
 
-| Lapse reason | Best offer |
-| --- | --- |
-| `payment_failed` | `reminder_only` |
-| `too_expensive` | `discount_40` |
-| `not_enough_packs` | `bundle_3` |
-| `friends_lost_interest` | `free_bucket` |
+```text
+causal-ml-campaign/
+├── Makefile
+├── pyproject.toml
+├── README.md
+├── RESULTS.md
+├── src/                 # pipeline modules
+│   ├── data.py
+│   ├── features.py
+│   ├── ate.py
+│   ├── train_model.py
+│   ├── score.py
+│   ├── policy.py
+│   ├── track.py
+│   ├── results.py
+│   └── monitor.py
+├── scripts/             # data generator and blog charts
+├── experiments/         # pipeline walkthrough notebook
+├── tests/
+├── api/                 # FastAPI stub
+├── dashboard/           # Streamlit shell
+├── data/raw/            # generated CSV
+├── outputs/             # pipeline artefacts
+├── results/             # committed champion summary
+└── docs/                # blog draft and figures
+```
 
-`make ate` checks that the observed lift recovers each of these (`artifacts/segment_recovery.csv`).
-
-## Result
-
-The X-learner policy is the champion. On validation it beats the best blanket offer
-(`discount_40`) by EUR 0.50 per lapsed host (95% interval 0.33 to 0.72). On the held-out
-months it earns EUR 2.01 per lapsed host, against EUR 1.66 for a blanket 40% discount and
-EUR 0.92 for no offer.
-
-## Quick start
+## Run
 
 ```bash
-uv sync
-uv run python scripts/generate_pareanight_host_data.py
+make install
+make data
+make all
 make test
-make data        # schema, leakage, and balance checks
-make ate         # average effects and planted-segment tables
-make train       # ranking models on return, decision models on revenue
-make evaluate    # pick the champion by validation policy value
-make policy      # held-out policy table for the champion
 ```
 
-`make train` and `make evaluate` call the library modules directly. Prefect wrappers remain available as `python -m uplift.flows <step>`.
+`make help` lists every target. Steps in order:
 
-To run the same steps yourself, open `notebooks/03_pipeline_walkthrough.ipynb`. Leave `RETRAIN = False` to load the saved models. Set `RETRAIN = True` to fit every learner in the notebook.
+| Step | Command | Writes |
+| --- | --- | --- |
+| Data | `make data` | `data/raw/pareanight_lapsed_host_winback.csv` |
+| Features and checks | `make features` | `outputs/features/`, `outputs/labels/`, `outputs/checks/` |
+| Average effects | `make ate` | `outputs/ate/` |
+| Train | `make train` | `outputs/models/`, `outputs/predictions/` |
+| Validation score | `make score` | `outputs/scores/val/`, `outputs/models/champion.joblib` |
+| Holdout score | `make holdout` | `outputs/scores/holdout/` |
+| Track | `make track` | `mlflow.db`, `mlruns/` |
+| Results | `make results` | `results/` |
 
-## Layout
+Same steps in Python: `python -m src.data`, `src.ate`, `src.train_model`, `src.score val`, `src.score holdout`, `src.track`, `src.results`.
 
+Splits: train months 1-5, validation 6-7, holdout 8-9.
+
+## Also
+
+```bash
+make mlflow          # UI at http://127.0.0.1:5000
+make lint
+make clean           # delete outputs/
+uv run jupyter notebook experiments/03_pipeline_walkthrough.ipynb
+uv run uvicorn api.main:app --port 8080
+uv run streamlit run dashboard/app.py
 ```
-Makefile
-pyproject.toml
-config/                  # data, features, models, policy, GCP
-src/uplift/              # data → features → ate → train → evaluate → policy
-notebooks/
-docs/
-tests/
-data/raw/                # synthetic CSV
-artifacts/               # ATE, balance, metrics, policy tables
-```
+
+The notebook walks through the same pipeline. The API and dashboard are scaffolds. Blog charts: `scripts/build_blog_figures.py` and `scripts/build_blog_diagrams.py`.
 
 ## Limits
 
-The CSV is synthetic, and the planted segments make the task cleaner than a live campaign. July and August are holiday months in the generator, so validation uses June and July together. The uplift random forest is trained only on 30-day return, because this CausalML build has no revenue forest. A pack costs 4.99 EUR in this synthetic file. That price is an assumption.
+The CSV is synthetic. Planted lapse-reason effects make the task cleaner than a live campaign. The uplift random forest is trained only on 30-day return. The champion is an offline result.

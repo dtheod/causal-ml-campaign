@@ -7,7 +7,6 @@ RUN pip install --no-cache-dir uv
 COPY pyproject.toml README.md ./
 COPY src ./src
 COPY dashboard ./dashboard
-COPY config ./config
 
 RUN uv sync --no-dev
 
