@@ -51,6 +51,7 @@ dev = [
 [project.scripts]
 uplift-data = "uplift.data:main"
 uplift-ate = "uplift.ate:main"
+uplift-refute = "uplift.refute:main"
 uplift-features = "uplift.features:main"
 uplift-train = "uplift.train:main"
 uplift-evaluate = "uplift.evaluate:main"

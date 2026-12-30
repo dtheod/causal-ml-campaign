@@ -18,12 +18,13 @@ uv run python scripts/generate_pareanight_host_data.py
 make test
 make data        # schema, leakage, and balance checks
 make ate         # average effects and planted-segment tables
+make refute      # optional DoWhy-style ATE refutation checks
 make train       # ranking models on return, decision models on revenue
 make evaluate    # pick the champion by validation policy value
 make policy      # held-out policy table for the champion
 ```
 
-`make train` and `make evaluate` call the library modules directly. Prefect wrappers remain available as `python -m uplift.flows <step>`.
+`make train` and `make evaluate` call the library modules directly. Prefect wrappers remain available as `python -m uplift.flows <step>`. `make refute` is optional and does not run as part of `make ate` or `make all`.
 
 To run the same steps yourself, open `notebooks/03_pipeline_walkthrough.ipynb`. Leave `RETRAIN = False` to load the saved models. Set `RETRAIN = True` to fit every learner in the notebook.
 
@@ -33,7 +34,7 @@ To run the same steps yourself, open `notebooks/03_pipeline_walkthrough.ipynb`. 
 Makefile
 pyproject.toml
 config/                  # data, features, models, policy, GCP
-src/uplift/              # data → features → ate → train → evaluate → policy
+src/uplift/              # data → features → ate → refute → train → evaluate → policy
 notebooks/
 docs/
 tests/
