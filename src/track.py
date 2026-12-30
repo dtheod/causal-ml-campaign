@@ -70,6 +70,7 @@ def log_run() -> str:
 		mlflow.log_text("\n".join(features), "feature_names.txt")
 		mlflow.log_artifact(str(MODELS_DIR / "candidates.joblib"))
 		mlflow.log_artifact(str(MODELS_DIR / "encoding.joblib"))
+		mlflow.log_artifact(str(MODELS_DIR / "champion.joblib"))
 		run_id = run.info.run_id
 	RUN_ID_PATH.parent.mkdir(parents=True, exist_ok=True)
 	RUN_ID_PATH.write_text(run_id)

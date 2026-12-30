@@ -8,7 +8,7 @@ after that choice is frozen.
 Usage: python -m src.score val|holdout
 Reads:  outputs/predictions/<split>/, outputs/labels/<split>.parquet,
         outputs/features/<split>.parquet, outputs/models/candidates.joblib
-Writes: outputs/scores/<split>/
+Writes: outputs/scores/<split>/, outputs/models/champion.joblib
 """
 
 import json
@@ -236,6 +236,29 @@ def select_champion(
 	return candidates, winner, gate
 
 
+def champion_artefact(
+	artifact: dict[str, Any],
+	champion_name: str,
+	champion_kind: str,
+	champion_policy: str,
+	ranking_champion: str,
+) -> dict[str, Any]:
+	"""Champion bundle with the fitted decision model and the encoding."""
+	return {
+		"name": champion_name,
+		"kind": champion_kind,
+		"policy": champion_policy,
+		"model": artifact["decision_models"][champion_name],
+		"encoding": artifact["encoding"],
+		"arms": list(artifact["arms"]),
+		"control_arm": artifact["control_arm"],
+		"ranking_model": ranking_champion,
+		"ranking_estimator": artifact["ranking_models"][ranking_champion],
+		"feature_names": artifact["feature_names"],
+		"selection_metric": "policy_value",
+	}
+
+
 def _family_tables(
 	split: str,
 	frame: pd.DataFrame,
@@ -298,14 +321,13 @@ def score_val() -> dict[str, Any]:
 	(out / "champion_selection.json").write_text(json.dumps(gate, indent=2))
 
 	artifact = load_candidates()
-	champion = {
-		"name": champion_name,
-		"kind": champion_kind,
-		"policy": champion_policy,
-		"ranking_model": ranking_champion,
-		"feature_names": artifact["feature_names"],
-		"selection_metric": "policy_value",
-	}
+	champion = champion_artefact(
+		artifact,
+		champion_name,
+		champion_kind,
+		champion_policy,
+		ranking_champion,
+	)
 	joblib.dump(champion, MODELS_DIR / "champion.joblib")
 	print(
 		f"val policy_value champion={champion_policy} ({champion_kind}); "
