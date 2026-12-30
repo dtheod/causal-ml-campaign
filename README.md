@@ -8,10 +8,8 @@ CausalML uplift models on a **synthetic** Pareanight winback experiment (60,000 
 
 - Ranking diagnostic: 30-day return AUUC / Qini
 - Champion metric: IPW policy value of 90-day revenue on the validation months
-- Every model policy competes with every blanket offer, including no offer. The best model
-  is champion only if a paired bootstrap puts its gain over the best blanket offer above
-  zero (`policy.require_significant_gain`); otherwise that blanket offer is champion
-- Test months are scored once, after the champion is frozen
+- Every model policy competes with every blanket offer, including no offer. The best model is champion only if a paired bootstrap puts its gain over the best blanket offer above zero; otherwise that blanket offer is champion
+- Holdout months are scored once, after the champion is frozen
 
 ## Planted segments
 
@@ -24,45 +22,41 @@ The generator gives each lapse reason its own best offer on 90-day revenue:
 | `not_enough_packs` | `bundle_3` |
 | `friends_lost_interest` | `free_bucket` |
 
-`make ate` checks that the observed lift recovers each of these (`artifacts/segment_recovery.csv`).
-
-## Result
-
-The X-learner policy is the champion. On validation it beats the best blanket offer
-(`discount_40`) by EUR 0.50 per lapsed host (95% interval 0.33 to 0.72). On the held-out
-months it earns EUR 2.01 per lapsed host, against EUR 1.66 for a blanket 40% discount and
-EUR 0.92 for no offer.
+`make ate` checks that the observed lift recovers each of these.
 
 ## Quick start
 
 ```bash
-uv sync
-uv run python scripts/generate_pareanight_host_data.py
+make install
+make data        # generate the synthetic CSV if needed
+make all         # features -> ate -> train -> score -> holdout -> results
 make test
-make data        # schema, leakage, and balance checks
-make ate         # average effects and planted-segment tables
-make train       # ranking models on return, decision models on revenue
-make evaluate    # pick the champion by validation policy value
-make policy      # held-out policy table for the champion
 ```
 
-`make train` and `make evaluate` call the library modules directly. Prefect wrappers remain available as `python -m uplift.flows <step>`.
+## Data and splits
 
-To run the same steps yourself, open `notebooks/03_pipeline_walkthrough.ipynb`. Leave `RETRAIN = False` to load the saved models. Set `RETRAIN = True` to fit every learner in the notebook.
+One row is one lapsed host in a weekly campaign. Offers are randomly assigned.
 
-## Layout
+- train: months 1-5
+- val: months 6-7 (June, plus July, a holiday month)
+- holdout: months 8-9
 
-```
-Makefile
-pyproject.toml
-config/                  # data, features, models, policy, GCP
-src/uplift/              # data → features → ate → train → evaluate → policy
-notebooks/
-docs/
-tests/
-data/raw/                # synthetic CSV
-artifacts/               # ATE, balance, metrics, policy tables
-```
+## Pipeline
+
+| Target | Reads | Writes |
+| --- | --- | --- |
+| `make data` | generator script | `data/raw/pareanight_lapsed_host_winback.csv` |
+| `make features` | raw CSV | `outputs/features/`, `outputs/labels/`, `outputs/checks/` |
+| `make ate` | raw CSV | `outputs/ate/` |
+| `make train` | feature files | `outputs/models/`, `outputs/predictions/` |
+| `make score` | val predictions and labels | `outputs/scores/val/`, `outputs/models/champion.joblib` |
+| `make holdout` | holdout predictions and labels | `outputs/scores/holdout/` |
+| `make track` | saved models and val scores | `mlflow.db`, `mlruns/` |
+| `make results` | scores and tracking id | `results/` |
+
+## Tools
+
+uv, pandas, CausalML, LightGBM, MLflow, pytest, Ruff.
 
 ## Limits
 

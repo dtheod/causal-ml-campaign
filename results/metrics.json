@@ -1,0 +1,42 @@
+{
+  "champion_policy": "model",
+  "best_model": "x_learner",
+  "best_blanket": "discount_40",
+  "val_gain": 0.5009670302493303,
+  "val_gain_ci_low": 0.33270954608968567,
+  "val_gain_ci_high": 0.7247515750854812,
+  "model_wins": true,
+  "val_policy_value": {
+    "x_learner": 2.1869070208728654,
+    "s_learner": 2.1444948473466248,
+    "t_learner": 2.047920626048072,
+    "r_learner": 1.9189908169121872,
+    "discount_40": 1.685939990623535,
+    "bundle_3": 1.635222748815166,
+    "free_bucket": 1.4670793036750487,
+    "discount_20": 1.379216837983358,
+    "reminder_only": 1.2949494463168032,
+    "no_offer": 0.9731231671554254
+  },
+  "holdout_policy_value": {
+    "no_offer": 0.91970836978711,
+    "reminder_only": 1.2720524835988756,
+    "discount_20": 1.54544477028348,
+    "discount_40": 1.6623694581280786,
+    "free_bucket": 1.5653957528957532,
+    "bundle_3": 1.5168489208633091,
+    "random": 1.3551852926947268,
+    "model": 2.0110617682680663
+  },
+  "max_abs_smd": 0.04271354910905119,
+  "model_settings": {
+    "n_estimators": 200,
+    "learning_rate": 0.05,
+    "num_leaves": 31,
+    "min_child_samples": 50,
+    "subsample": 0.8,
+    "colsample_bytree": 0.8,
+    "random_state": 42
+  },
+  "run_id": "3210c47ce0f647199d9bf19221ba65b2"
+}
