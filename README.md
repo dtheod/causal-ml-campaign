@@ -30,6 +30,7 @@ causal-ml-campaign/
 │   ├── train_model.py
 │   ├── score.py
 │   ├── policy.py
+│   ├── ope.py
 │   ├── track.py
 │   ├── results.py
 │   └── monitor.py
@@ -74,6 +75,7 @@ Splits: train months 1-5, validation 6-7, holdout 8-9.
 
 ```bash
 make mlflow          # UI at http://127.0.0.1:5000
+make ope             # optional SNIPW / DM / DR policy values
 make lint
 make clean           # delete outputs/
 uv run jupyter notebook experiments/03_pipeline_walkthrough.ipynb
@@ -85,4 +87,4 @@ The notebook walks through the same pipeline. The API and dashboard are scaffold
 
 ## Limits
 
-The CSV is synthetic. Planted lapse-reason effects make the task cleaner than a live campaign. The uplift random forest is trained only on 30-day return. The champion is an offline result.
+The CSV is synthetic. Planted lapse-reason effects make the task cleaner than a live campaign. The uplift random forest is trained only on 30-day return. The champion is an offline result. Champion selection still uses the Hajek IPW estimator. `make ope` reports SNIPW, DM, DR, and Switch-DR values without changing that rule.

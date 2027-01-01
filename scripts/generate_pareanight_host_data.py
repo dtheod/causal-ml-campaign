@@ -15,6 +15,10 @@ Assumptions (not live Pareanight facts):
 - A host who returns under the bundle offer buys the bundle only if they want more
   packs; otherwise they buy one pack at full price.
 
+The default CSV does not store potential outcomes. `generate(..., return_latents=True)`,
+`generate_logged`, and `potential_outcome_revenues` expose the data-generating
+process for optional off-policy stress tests. They do not change `make data`.
+
 Usage: python generate_pareanight_host_data.py [--n 60000] [--seed 42] [--out file.csv]
 """
 
@@ -66,7 +70,9 @@ def pick(rng, options, probs, n):
 	)
 
 
-def generate(n: int = 60_000, seed: int = 42) -> pd.DataFrame:
+def generate(
+	n: int = 60_000, seed: int = 42, return_latents: bool = False
+) -> pd.DataFrame | tuple[pd.DataFrame, dict[str, np.ndarray]]:
 	rng = np.random.default_rng(seed)
 	df = pd.DataFrame({"host_id": [f"H{100000 + i}" for i in range(n)]})
 
@@ -188,38 +194,60 @@ def generate(n: int = 60_000, seed: int = 42) -> pd.DataFrame:
 	df["assignment_propensity"] = df["offer_arm"].map(
 		dict(zip(ARMS, ARM_PROBS, strict=True))
 	)
-	df["discount_pct"] = (df["offer_arm"].map(ARM_DISCOUNT) * 100).round().astype(int)
-	channel = np.where(
-		df["push_opt_in"] == 1,
-		"push",
-		np.where(df["email_opt_in"] == 1, "email", "in_app"),
-	)
-	df["delivery_channel"] = np.where(df["offer_arm"] == "no_offer", "none", channel)
+	df = log_outcomes(df, z, rng)
 
-	involuntary = (df["lapse_type"] == "involuntary").to_numpy()
-	reason = df["lapse_reason"].to_numpy()
-	rating_c = np.nan_to_num(df["avg_game_rating"].to_numpy() - 4.05)
-	group = df["typical_group_size"].to_numpy()
+	for col in ["campaign_date", "lapse_date", "signup_date"]:
+		df[col] = df[col].dt.strftime("%Y-%m-%d")
+	if return_latents:
+		return df, {"z": z}
+	return df
+
+
+def log_outcomes(
+	df: pd.DataFrame, z: np.ndarray, rng: np.random.Generator
+) -> pd.DataFrame:
+	"""Assign delivery fields and draw post-campaign outcomes for `offer_arm`.
+
+	`df` must already hold host features and the assigned arm. The default
+	generator calls this with the same RNG stream as feature draws, so the
+	seed-42 CSV is unchanged.
+	"""
+	out = df.copy()
+	n = len(out)
+	days_since_lapse = out["days_since_lapse"].to_numpy()
+	lost_interest = (out["lapse_reason"] == "friends_lost_interest").to_numpy()
+	out["discount_pct"] = (out["offer_arm"].map(ARM_DISCOUNT) * 100).round().astype(int)
+	channel = np.where(
+		out["push_opt_in"] == 1,
+		"push",
+		np.where(out["email_opt_in"] == 1, "email", "in_app"),
+	)
+	out["delivery_channel"] = np.where(out["offer_arm"] == "no_offer", "none", channel)
+
+	involuntary = (out["lapse_type"] == "involuntary").to_numpy()
+	reason = out["lapse_reason"].to_numpy()
+	rating_c = np.nan_to_num(out["avg_game_rating"].to_numpy() - 4.05)
+	group = out["typical_group_size"].to_numpy()
 	base = (
 		-2.7
 		+ 1.15 * involuntary
 		- 0.70 * np.log(days_since_lapse / 30)
 		+ 0.32 * z
-		+ 0.18 * (df["n_past_purchases"].to_numpy() - 1)
+		+ 0.18 * (out["n_past_purchases"].to_numpy() - 1)
 		+ 0.22 * rating_c
 		+ 0.08 * (group - 6)
-		+ 0.20 * np.log1p(df["app_opens_30d"].to_numpy())
-		+ 0.16 * np.log1p(df["paywall_views_30d"].to_numpy())
-		+ 0.18 * df["is_holiday_period"].to_numpy()
+		+ 0.20 * np.log1p(out["app_opens_30d"].to_numpy())
+		+ 0.16 * np.log1p(out["paywall_views_30d"].to_numpy())
+		+ 0.18 * out["is_holiday_period"].to_numpy()
 		- 0.35 * lost_interest
 		- 0.22 * (reason == "busy_schedule")
 		- 0.28 * (reason == "switched_game")
 	)
 
 	reach = np.where(
-		channel == "in_app", np.clip(df["app_opens_30d"].to_numpy() / 3, 0, 1), 1.0
+		channel == "in_app", np.clip(out["app_opens_30d"].to_numpy() / 3, 0, 1), 1.0
 	)
-	open_rate = np.nan_to_num(df["email_open_rate_90d"].to_numpy(), nan=0.3)
+	open_rate = np.nan_to_num(out["email_open_rate_90d"].to_numpy(), nan=0.3)
 	annoyed = (channel == "email") & (open_rate < 0.10)
 	tau_reminder = reach * (
 		0.10
@@ -230,11 +258,11 @@ def generate(n: int = 60_000, seed: int = 42) -> pd.DataFrame:
 	)
 	price_sens = np.clip(
 		0.95 * (reason == "too_expensive")
-		+ 0.45 * (df["budget_preference"].to_numpy() == 1)
-		+ 0.25 * (df["platform"].to_numpy() == "android")
-		+ 1.3 * (1 - df["local_price_index"].to_numpy())
-		+ 0.25 * df["ever_used_discount"].to_numpy()
-		- 0.15 * (df["age"].to_numpy() > 34),
+		+ 0.45 * (out["budget_preference"].to_numpy() == 1)
+		+ 0.25 * (out["platform"].to_numpy() == "android")
+		+ 1.3 * (1 - out["local_price_index"].to_numpy())
+		+ 0.25 * out["ever_used_discount"].to_numpy()
+		- 0.15 * (out["age"].to_numpy() > 34),
 		-0.2,
 		None,
 	)
@@ -258,7 +286,7 @@ def generate(n: int = 60_000, seed: int = 42) -> pd.DataFrame:
 		"free_bucket": tau_free,
 		"bundle_3": tau_bundle,
 	}
-	arm = df["offer_arm"].to_numpy()
+	arm = out["offer_arm"].to_numpy()
 	tau = np.select(
 		[arm == a for a in ARMS], [np.broadcast_to(true_logit[a], n) for a in ARMS]
 	)
@@ -270,14 +298,14 @@ def generate(n: int = 60_000, seed: int = 42) -> pd.DataFrame:
 		np.where(
 			channel == "email",
 			rng.random(n) < open_rate,
-			rng.random(n) < np.clip(df["app_opens_30d"].to_numpy() / 4, 0, 0.9),
+			rng.random(n) < np.clip(out["app_opens_30d"].to_numpy() / 4, 0, 0.9),
 		),
 	)
-	df["outcome_message_opened"] = np.where(
-		df["offer_arm"] == "no_offer", np.nan, opened.astype(float)
+	out["outcome_message_opened"] = np.where(
+		out["offer_arm"] == "no_offer", np.nan, opened.astype(float)
 	)
-	df["outcome_returned_30d"] = returned.astype(int)
-	df["outcome_days_to_return"] = np.where(
+	out["outcome_returned_30d"] = returned.astype(int)
+	out["outcome_days_to_return"] = np.where(
 		returned,
 		np.clip(
 			rng.exponential(5, n).round() + (arm == "no_offer") * rng.integers(0, 7, n),
@@ -312,15 +340,15 @@ def generate(n: int = 60_000, seed: int = 42) -> pd.DataFrame:
 		default=PACK_PRICE,
 	)
 	list_price = np.where(bought_bundle, 3 * PACK_PRICE, PACK_PRICE)
-	df["outcome_bucket_purchased"] = np.where(returned, df["last_bucket"], None)
-	df["outcome_list_price_eur"] = np.where(returned, list_price, np.nan)
-	df["outcome_first_payment_eur"] = np.where(returned, first_price, 0.0)
-	df["outcome_discount_cost_eur"] = np.where(
+	out["outcome_bucket_purchased"] = np.where(returned, out["last_bucket"], None)
+	out["outcome_list_price_eur"] = np.where(returned, list_price, np.nan)
+	out["outcome_first_payment_eur"] = np.where(returned, first_price, 0.0)
+	out["outcome_discount_cost_eur"] = np.where(
 		returned, np.round(list_price - first_price, 2), 0.0
 	)
 
 	hosted = returned & (rng.random(n) < sigmoid(1.0 + 0.45 * z - 0.35 * lost_interest))
-	df["outcome_games_hosted_30d"] = np.where(
+	out["outcome_games_hosted_30d"] = np.where(
 		returned, hosted + rng.poisson(0.6 + 0.3 * np.clip(z, 0, None)), 0
 	)
 
@@ -334,22 +362,146 @@ def generate(n: int = 60_000, seed: int = 42) -> pd.DataFrame:
 	)
 	extra_packs = returned * rng.binomial(2, np.clip(extra_buy_p, 0.05, 0.85))
 	extra_packs = np.where(bought_bundle, np.maximum(extra_packs - 1, 0), extra_packs)
-	df["outcome_buckets_purchased_90d"] = (
+	out["outcome_buckets_purchased_90d"] = (
 		returned.astype(int) * np.where(bought_bundle, 3, 1) + extra_packs
 	)
 
 	refunded = returned & (rng.random(n) < 0.015 + 0.02 * lost_interest)
 	revenue = first_price * returned + PACK_PRICE * extra_packs
 	revenue = np.where(refunded, 0.0, revenue)
-	df["outcome_refunded"] = refunded.astype(int)
-	df["outcome_active_day_90"] = (
+	out["outcome_refunded"] = refunded.astype(int)
+	out["outcome_active_day_90"] = (
 		returned & ~refunded & (extra_packs + hosted > 0)
 	).astype(int)
-	df["outcome_revenue_90d_eur"] = np.round(revenue, 2)
+	out["outcome_revenue_90d_eur"] = np.round(revenue, 2)
+	return out
 
+
+ASSIGNMENT_COLS = [
+	"offer_arm",
+	"assignment_propensity",
+	"discount_pct",
+	"delivery_channel",
+]
+# Documented best 90-day revenue arm by planted lapse reason.
+REASON_ORACLE_ARM = {
+	"payment_failed": "reminder_only",
+	"too_expensive": "discount_40",
+	"not_enough_packs": "bundle_3",
+	"friends_lost_interest": "free_bucket",
+}
+GLOBAL_SKEW_PROBS = np.array([0.40, 0.20, 0.15, 0.12, 0.08, 0.05])
+TARGETED_BEST_PROB = 0.55
+PROPENSITY_FLOOR = 0.04
+
+
+def host_features(n: int = 60_000, seed: int = 42) -> tuple[pd.DataFrame, np.ndarray]:
+	"""Pre-campaign host rows and the latent engagement score `z`."""
+	logged, latents = generate(n, seed, return_latents=True)
+	drop = [
+		col
+		for col in logged.columns
+		if col in ASSIGNMENT_COLS or str(col).startswith("outcome_")
+	]
+	hosts = logged.drop(columns=drop)
 	for col in ["campaign_date", "lapse_date", "signup_date"]:
-		df[col] = df[col].dt.strftime("%Y-%m-%d")
-	return df
+		hosts[col] = pd.to_datetime(hosts[col])
+	return hosts, latents["z"]
+
+
+def assignment_probabilities(hosts: pd.DataFrame, scheme: str) -> np.ndarray:
+	"""Behaviour-policy propensities of shape (n, n_arms) for a logging scheme."""
+	n = len(hosts)
+	n_arms = len(ARMS)
+	if scheme == "uniform":
+		return np.repeat(ARM_PROBS.reshape(1, -1), n, axis=0)
+	if scheme == "global_skew":
+		probs = GLOBAL_SKEW_PROBS / GLOBAL_SKEW_PROBS.sum()
+		return np.repeat(probs.reshape(1, -1), n, axis=0)
+	if scheme != "targeted":
+		raise ValueError(f"Unknown logging scheme: {scheme}")
+	probs = np.full((n, n_arms), PROPENSITY_FLOOR)
+	reason = hosts["lapse_reason"].astype(str).to_numpy()
+	arm_index = {arm: i for i, arm in enumerate(ARMS)}
+	best = np.array(
+		[REASON_ORACLE_ARM.get(value, "no_offer") for value in reason], dtype=object
+	)
+	for i, arm in enumerate(best):
+		probs[i, arm_index[str(arm)]] = TARGETED_BEST_PROB
+	# Remaining mass is split across the other arms, keeping the floor.
+	for i in range(n):
+		best_i = arm_index[str(best[i])]
+		remain = 1.0 - TARGETED_BEST_PROB
+		others = [j for j in range(n_arms) if j != best_i]
+		share = remain / len(others)
+		probs[i, others] = max(share, PROPENSITY_FLOOR)
+		probs[i] = probs[i] / probs[i].sum()
+	return probs
+
+
+def sample_arms(
+	probs: np.ndarray, rng: np.random.Generator
+) -> tuple[np.ndarray, np.ndarray]:
+	"""Sample one arm per row from a propensity matrix."""
+	n = len(probs)
+	draws = rng.random(n)
+	cdf = np.cumsum(probs, axis=1)
+	idx = (draws[:, None] > cdf).sum(axis=1)
+	idx = np.clip(idx, 0, probs.shape[1] - 1)
+	arms = np.array(ARMS, dtype=object)[idx]
+	logged_p = probs[np.arange(n), idx]
+	return arms, logged_p
+
+
+def generate_logged(
+	n: int = 60_000,
+	seed: int = 42,
+	scheme: str = "uniform",
+	assignment_seed: int | None = None,
+	outcome_seed: int | None = None,
+) -> pd.DataFrame:
+	"""Campaign log under a chosen assignment scheme, with known propensities."""
+	hosts, z = host_features(n, seed)
+	assign_rng = np.random.default_rng(
+		seed if assignment_seed is None else assignment_seed
+	)
+	out_rng = np.random.default_rng(
+		seed + 10_000 if outcome_seed is None else outcome_seed
+	)
+	probs = assignment_probabilities(hosts, scheme)
+	arms, logged_p = sample_arms(probs, assign_rng)
+	logged = hosts.copy()
+	logged["offer_arm"] = arms
+	logged["assignment_propensity"] = logged_p
+	logged = log_outcomes(logged, z, out_rng)
+	for col in ["campaign_date", "lapse_date", "signup_date"]:
+		logged[col] = logged[col].dt.strftime("%Y-%m-%d")
+	return logged
+
+
+def potential_outcome_revenues(
+	n: int = 60_000, seed: int = 42, outcome_seed: int = 0
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+	"""Monte Carlo 90-day revenue under every arm, for synthetic ground truth."""
+	hosts, z = host_features(n, seed)
+	revenues = {}
+	for i, arm in enumerate(ARMS):
+		logged = hosts.copy()
+		logged["offer_arm"] = arm
+		logged["assignment_propensity"] = 1.0
+		arm_rng = np.random.default_rng(outcome_seed + i + 1)
+		simulated = log_outcomes(logged, z, arm_rng)
+		revenues[arm] = simulated["outcome_revenue_90d_eur"].to_numpy()
+	hosts = hosts.copy()
+	for col in ["campaign_date", "lapse_date", "signup_date"]:
+		hosts[col] = hosts[col].dt.strftime("%Y-%m-%d")
+	return hosts, pd.DataFrame(revenues)
+
+
+def reason_oracle_arms(hosts: pd.DataFrame) -> np.ndarray:
+	"""Planted best arm by lapse reason; other reasons get no offer."""
+	reason = hosts["lapse_reason"].astype(str)
+	return reason.map(REASON_ORACLE_ARM).fillna("no_offer").to_numpy()
 
 
 def main():
