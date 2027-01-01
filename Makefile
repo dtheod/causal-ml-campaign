@@ -11,10 +11,11 @@ VAL_SCORES := outputs/scores/val/policy_value.parquet
 HOLDOUT_SCORES := outputs/scores/holdout/policy.parquet
 TRACKED := outputs/mlflow_run_id.txt
 RESULTS := results/metrics.json
+OPE := outputs/ope/summary.json
 LINT_PATHS := src scripts tests api dashboard
 
 .DEFAULT_GOAL := help
-.PHONY: help install data features ate train score holdout track results all mlflow test lint clean
+.PHONY: help install data features ate train score holdout track results ope all mlflow test lint clean
 
 help: ## Show the targets
 	@grep -E '^[a-z]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-9s %s\n", $$1, $$2}'
@@ -37,6 +38,8 @@ holdout: $(HOLDOUT_SCORES) ## Score the frozen champion on the holdout months
 track: $(TRACKED) ## Log validation metrics, params, and models to MLflow
 
 results: $(RESULTS) ## Write results/: metrics and chart of the current champion
+
+ope: $(OPE) ## Optional SNIPW/DM/DR policy values; does not change the champion
 
 all: features ate train score holdout track results ## Run everything
 
@@ -76,3 +79,6 @@ $(TRACKED): $(VAL_SCORES) src/track.py
 
 $(RESULTS): $(HOLDOUT_SCORES) $(TRACKED) src/results.py
 	$(PY) -m src.results
+
+$(OPE): $(VAL_SCORES) src/ope.py src/policy.py scripts/generate_pareanight_host_data.py
+	$(PY) -m src.ope
